@@ -10,6 +10,7 @@ from nolam.algorithm.Action import Action
 from nolam.algorithm.ActionModel import ActionModel
 from nolam.algorithm.Observation import Observation
 from nolam.algorithm.Trace import Trace
+from nolam.algorithm.noise import estimate_noise
 
 
 # Hypotheses whose posteriors differ by less than this relative tolerance are tied: the posteriors of equally likely
@@ -30,9 +31,9 @@ class Learner:
 
     def __init__(self):
         self.op_stats = None
+        self.noise = None
 
-    def count_traces(self, trace_names, action_model):
-        traces = [self.parse_trace(t, action_model) for t in trace_names]
+    def count_traces(self, traces):
         for trace in traces:
 
             # Check negative literals exist
@@ -224,12 +225,12 @@ class Learner:
 
         return lifted_precs
 
-    def learn(self, input_file, trace_names, e, seed=None):
+    def learn(self, input_file, trace_names, e=None, seed=None):
         """
         Learn an action model from noisy traces.
         :param input_file: input PDDL domain file path
         :param trace_names: list of trace file paths
-        :param e: observation noise
+        :param e: observation noise, estimated from the traces by default. The noise used is stored in self.noise
         :param seed: random seed for breaking ties among equally likely hypotheses, Configuration.RANDOM_SEED by default
         :return: the learned action model
         """
@@ -243,7 +244,13 @@ class Learner:
                                            for p in o.eff_pos}
                          for o in domain_learned.operators}
         # Parse traces by considering action model with all possible precs/effs
-        op_stats = self.count_traces(trace_names, domain_learned)
+        traces = [self.parse_trace(t, domain_learned) for t in trace_names]
+        op_stats = self.count_traces(traces)
+
+        if e is None:
+            e = estimate_noise(traces, constants={c for cs in domain_learned.constants.values() for c in cs})
+            print(f'[Info] Estimated observation noise: {e:.4f}')
+        self.noise = e
 
         domain_learned.empty()
 
