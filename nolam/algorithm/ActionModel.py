@@ -49,6 +49,7 @@ class ActionModel:
     def empty(self):
         for o in self.operators:
             o.precs_pos = set()
+            o.precs_neg = set()
             o.eff_pos = set()
             o.eff_neg = set()
 
@@ -56,6 +57,7 @@ class ActionModel:
             for op_name, op_actions in self.ground_actions.items():
                 for a in op_actions:
                     a.precs_pos = set()
+                    a.precs_neg = set()
                     a.eff_pos = set()
                     a.eff_neg = set()
 
