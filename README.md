@@ -22,6 +22,8 @@ print(model)
 The NOLAM algorithm can be run for learning from traces with noisy states with an observation noise varying from 0 to 1. 
 For running NOLAM on a custom domain, you need to provide an input domain file `'path/to/domain.pddl'`, a 
 list of plan trace files `['path/to/trace0', 'path/to/trace1', etc.]`, and the (possibly estimated) observation noise. 
+Ties among equally likely hypotheses are broken at random, with a seed that can be set through the `seed` 
+argument of `learn` (123 by default). 
 The input planning domain must contain the predicates, object types, and operator signatures. Note NOLAM does not 
 yet exploit input knowledge in terms of preconditions and effects, hence providing such input domain knowledge 
 does not currently affect the learning process. NOLAM can learn a planning domain from 
