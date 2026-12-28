@@ -157,16 +157,17 @@ class Learner:
 
             for s in states:
 
-                neg_literals = [e.strip()[1:-1].replace('not', '', 1).strip() for e in re.findall("\(not[^)]*\)\)", s)
+                neg_literals = [e.strip()[1:-1].replace('not', '', 1).strip() for e in re.findall(r"\(not\s*\([^)]*\)\)", s)
                                   if not len(e.replace('(and', '').replace(')', '').strip()) == 0]
+                negated_atoms = set(neg_literals)
                 pos_literals = [e.strip() for e in re.findall("\([^()]*\)", s)
-                                  if e not in neg_literals and not len(e.replace('(and', '').replace(')', '').strip()) == 0]
+                                  if e not in negated_atoms and not len(e.replace('(and', '').replace(')', '').strip()) == 0]
                 pos_literals = [f"{l.strip()[1:-1].split()[0]}({f','.join([o for o in l.strip()[1:-1].split()[1:] if o != ''])})"
                                 for l in pos_literals]
                 neg_literals = [f"not_{l.strip()[1:-1].split()[0]}({f','.join([o for o in l.strip()[1:-1].split()[1:] if o != ''])})"
                                 for l in neg_literals]
 
-                trace_observations.append(Observation(pos_literals + neg_literals))
+                trace_observations.append(Observation(pos_literals, neg_literals))
 
             for a in actions:
 
