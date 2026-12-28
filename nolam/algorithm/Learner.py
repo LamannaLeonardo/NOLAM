@@ -12,6 +12,20 @@ from nolam.algorithm.Observation import Observation
 from nolam.algorithm.Trace import Trace
 
 
+# Hypotheses whose posteriors differ by less than this relative tolerance are tied: the posteriors of equally likely
+# hypotheses can differ by a rounding error
+TIE_TOLERANCE = 1e-9
+
+
+def log_power(p, n):
+    """
+    Compute log(p ** n), with 0 ** 0 = 1 and log(0) = -inf.
+    """
+    if n == 0:
+        return 0.
+    return n * math.log(p) if p > 0 else -math.inf
+
+
 class Learner:
 
     def __init__(self):
@@ -210,7 +224,17 @@ class Learner:
 
         return lifted_precs
 
-    def learn(self, input_file, trace_names, e):
+    def learn(self, input_file, trace_names, e, seed=None):
+        """
+        Learn an action model from noisy traces.
+        :param input_file: input PDDL domain file path
+        :param trace_names: list of trace file paths
+        :param e: observation noise
+        :param seed: random seed for breaking ties among equally likely hypotheses, Configuration.RANDOM_SEED by default
+        :return: the learned action model
+        """
+
+        rng = np.random.default_rng(Configuration.RANDOM_SEED if seed is None else seed)
 
         domain_learned = ActionModel(input_file)
         domain_learned.empty()
@@ -225,7 +249,8 @@ class Learner:
 
         for operator in domain_learned.operators:
 
-            for atom in op_stats[operator.operator_name]:
+            # Sort atoms, since the order of a set of strings changes among runs and would make the seed ineffective
+            for atom in sorted(op_stats[operator.operator_name]):
 
                 Npp = op_stats[operator.operator_name][atom]['pos-pos']
                 Nmp = op_stats[operator.operator_name][atom]['neg-pos']
@@ -234,8 +259,9 @@ class Learner:
 
                 N = Npp + Nmp + Npm + Nmm
 
-                coeff = math.factorial(N) / (math.factorial(Npp) * math.factorial(Nmm)
-                                             * math.factorial(Npm) * math.factorial(Nmp))
+                # Log of the multinomial coefficient, which overflows a float for large N
+                log_coeff = math.lgamma(N + 1) - (math.lgamma(Npp + 1) + math.lgamma(Nmm + 1)
+                                                  + math.lgamma(Npm + 1) + math.lgamma(Nmp + 1))
 
                 hypothesis = np.array([('none', 'none'),
                                        ('none', 'pos'),
@@ -323,8 +349,6 @@ class Learner:
                 posterior['pos']['neg'] = 1e-10
                 posterior['neg']['neg'] = 1e-10
 
-                likelihood = {k: {v: None for v in hypothesis[:, 1]} for k in hypothesis[:, 0]}
-
                 if N > 0:
                     k_neg = 1 / 2
 
@@ -373,63 +397,25 @@ class Learner:
                     PrNpm['pos']['pos'] = (1 - e) * e
                     PrNpp['pos']['pos'] = (1 - e) ** 2
 
-                    likelihood['none']['none'] = coeff * PrNmm['none']['none'] ** Nmm \
-                                                 * PrNmp['none']['none'] ** Nmp \
-                                                 * PrNpm['none']['none'] ** Npm \
-                                                 * PrNpp['none']['none'] ** Npp
-                    likelihood['none']['pos'] = coeff * PrNmm['none']['pos'] ** Nmm \
-                                                * PrNmp['none']['pos'] ** Nmp \
-                                                * PrNpm['none']['pos'] ** Npm \
-                                                * PrNpp['none']['pos'] ** Npp
-                    likelihood['none']['neg'] = coeff * PrNmm['none']['neg'] ** Nmm \
-                                                * PrNmp['none']['neg'] ** Nmp \
-                                                * PrNpm['none']['neg'] ** Npm \
-                                                * PrNpp['none']['neg'] ** Npp
-                    likelihood['pos']['none'] = coeff * PrNmm['pos']['none'] ** Nmm \
-                                                * PrNmp['pos']['none'] ** Nmp \
-                                                * PrNpm['pos']['none'] ** Npm \
-                                                * PrNpp['pos']['none'] ** Npp
-                    likelihood['neg']['none'] = coeff * PrNmm['neg']['none'] ** Nmm \
-                                                * PrNmp['neg']['none'] ** Nmp \
-                                                * PrNpm['neg']['none'] ** Npm \
-                                                * PrNpp['neg']['none'] ** Npp
-                    likelihood['pos']['pos'] = coeff * PrNmm['pos']['pos'] ** Nmm \
-                                               * PrNmp['pos']['pos'] ** Nmp \
-                                               * PrNpm['pos']['pos'] ** Npm \
-                                               * PrNpp['pos']['pos'] ** Npp
-                    likelihood['neg']['pos'] = coeff * PrNmm['neg']['pos'] ** Nmm \
-                                               * PrNmp['neg']['pos'] ** Nmp \
-                                               * PrNpm['neg']['pos'] ** Npm \
-                                               * PrNpp['neg']['pos'] ** Npp
-                    likelihood['pos']['neg'] = coeff * PrNmm['pos']['neg'] ** Nmm \
-                                               * PrNmp['pos']['neg'] ** Nmp \
-                                               * PrNpm['pos']['neg'] ** Npm \
-                                               * PrNpp['pos']['neg'] ** Npp
-                    likelihood['neg']['neg'] = coeff * PrNmm['neg']['neg'] ** Nmm \
-                                               * PrNmp['neg']['neg'] ** Nmp \
-                                               * PrNpm['neg']['neg'] ** Npm \
-                                               * PrNpp['neg']['neg'] ** Npp
+                    # Compute in log space, since both the coefficient and the powers of the probabilities
+                    # exceed the range of a float when an atom is observed in many transitions
+                    log_joint = {}
+                    for prec, eff in hypothesis:
+                        log_likelihood = log_coeff + (log_power(PrNmm[prec][eff], Nmm)
+                                                      + log_power(PrNmp[prec][eff], Nmp)
+                                                      + log_power(PrNpm[prec][eff], Npm)
+                                                      + log_power(PrNpp[prec][eff], Npp))
+                        log_joint[prec, eff] = log_likelihood + log_power(prior[prec][eff], 1)
 
-                    N_prior = likelihood['none']['none'] * prior['none']['none'] \
-                              + likelihood['none']['pos'] * prior['none']['pos'] \
-                              + likelihood['none']['neg'] * prior['none']['neg'] \
-                              + likelihood['pos']['none'] * prior['pos']['none'] \
-                              + likelihood['neg']['none'] * prior['neg']['none'] \
-                              + likelihood['pos']['pos'] * prior['pos']['pos'] \
-                              + likelihood['neg']['pos'] * prior['neg']['pos'] \
-                              + likelihood['pos']['neg'] * prior['pos']['neg'] \
-                              + likelihood['neg']['neg'] * prior['neg']['neg']
+                    max_log_joint = max(log_joint.values())
 
-                    if N_prior != 0:
-                        posterior['none']['none'] = likelihood['none']['none'] * prior['none']['none'] / N_prior
-                        posterior['none']['pos'] = likelihood['none']['pos'] * prior['none']['pos'] / N_prior
-                        posterior['none']['neg'] = likelihood['none']['neg'] * prior['none']['neg'] / N_prior
-                        posterior['pos']['none'] = likelihood['pos']['none'] * prior['pos']['none'] / N_prior
-                        posterior['neg']['none'] = likelihood['neg']['none'] * prior['neg']['none'] / N_prior
-                        posterior['pos']['pos'] = likelihood['pos']['pos'] * prior['pos']['pos'] / N_prior
-                        posterior['neg']['pos'] = likelihood['neg']['pos'] * prior['neg']['pos'] / N_prior
-                        posterior['pos']['neg'] = likelihood['pos']['neg'] * prior['pos']['neg'] / N_prior
-                        posterior['neg']['neg'] = likelihood['neg']['neg'] * prior['neg']['neg'] / N_prior
+                    # If every hypothesis is impossible (e.g. inconsistent traces with e = 0), keep a uniform posterior
+                    if max_log_joint > -math.inf:
+                        # Shift by the maximum, so that the most likely hypothesis never underflows
+                        joint = {h: math.exp(v - max_log_joint) for h, v in log_joint.items()}
+                        evidence = sum(joint.values())
+                        for (prec, eff), v in joint.items():
+                            posterior[prec][eff] = v / evidence
 
                 assert posterior['none']['none'] \
                        + posterior['none']['pos'] \
@@ -447,7 +433,7 @@ class Learner:
 
                     # MAXIMUM A POSTERIORI
                     if not Configuration.SAMPLING:
-                        h = np.random.choice(np.flatnonzero(b == b.max()))
+                        h = rng.choice(np.flatnonzero(b >= b.max() * (1 - TIE_TOLERANCE)))
                         # h = max_posterior[0]
                         h = hypothesis[h]
                         if tuple(h) == ('none', 'pos'):
@@ -471,7 +457,7 @@ class Learner:
                         if 0.99 < sum(b) < 1.01:
                             b = b.round(2)
                             b /= b.sum()  # normalize for numerical errors
-                        h = np.random.choice([f"{x[0]},{x[1]}" for x in hypothesis], p=b)
+                        h = rng.choice([f"{x[0]},{x[1]}" for x in hypothesis], p=b)
                         h = h.split(',')
                         if tuple(h) == ('none', 'pos'):
                             operator.eff_pos.add(atom)
